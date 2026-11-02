@@ -50,7 +50,6 @@ function issue($) {
 export default grammar({
   name: "diagnostic_sh",
   externals: ($) => tokens.map(({ name }) => $[name]),
-  // Prevents lexer fallback from accepting EOF mid-input.
   extras: ($) => [$._unmatchable],
   rules: {
     program: ($) =>

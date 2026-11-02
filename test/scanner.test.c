@@ -5,6 +5,47 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../src/tree_sitter/parser.h"
+
+struct MockLexer {
+  TSLexer lexer;
+  const char *source;
+  size_t position;
+  size_t end;
+  size_t length;
+};
+
+static void mock_advance(TSLexer *lexer, bool skip) {
+  (void)skip;
+  struct MockLexer *mock = (struct MockLexer *)lexer;
+  if (mock->position < mock->length) mock->position++;
+  lexer->lookahead = mock->position < mock->length
+    ? (unsigned char)mock->source[mock->position]
+    : 0;
+}
+
+static void mock_mark_end(TSLexer *lexer) {
+  struct MockLexer *mock = (struct MockLexer *)lexer;
+  mock->end = mock->position;
+}
+
+static bool mock_eof(const TSLexer *lexer) {
+  const struct MockLexer *mock = (const struct MockLexer *)lexer;
+  return mock->position == mock->length;
+}
+
+static struct MockLexer mock_input(const char *source) {
+  return (
+    struct MockLexer
+  ){.lexer =
+      {.lookahead = (unsigned char)source[0],
+        .advance = mock_advance,
+        .mark_end = mock_mark_end,
+        .eof = mock_eof},
+    .source = source,
+    .length = strlen(source)};
+}
+
 #include "../src/scanner.c"
 
 #define ARRAY_LENGTH(array) (sizeof(array) / sizeof((array)[0]))
@@ -55,45 +96,6 @@ void *(*ts_current_calloc)(size_t, size_t) = test_calloc;
 void *(*ts_current_realloc)(void *, size_t) = test_realloc;
 void (*ts_current_free)(void *) = test_free;
 #endif
-
-struct MockLexer {
-  TSLexer lexer;
-  const char *source;
-  size_t position;
-  size_t end;
-  size_t length;
-};
-
-static void mock_advance(TSLexer *lexer, bool skip) {
-  (void)skip;
-  struct MockLexer *mock = (struct MockLexer *)lexer;
-  if (mock->position < mock->length) mock->position++;
-  lexer->lookahead = mock->position < mock->length
-    ? (unsigned char)mock->source[mock->position]
-    : 0;
-}
-
-static void mock_mark_end(TSLexer *lexer) {
-  struct MockLexer *mock = (struct MockLexer *)lexer;
-  mock->end = mock->position;
-}
-
-static bool mock_eof(const TSLexer *lexer) {
-  const struct MockLexer *mock = (const struct MockLexer *)lexer;
-  return mock->position == mock->length;
-}
-
-static struct MockLexer mock_input(const char *source) {
-  return (
-    struct MockLexer
-  ){.lexer =
-      {.lookahead = (unsigned char)source[0],
-        .advance = mock_advance,
-        .mark_end = mock_mark_end,
-        .eof = mock_eof},
-    .source = source,
-    .length = strlen(source)};
-}
 
 static void expect_event(
   struct Scanner *scanner,

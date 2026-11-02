@@ -3010,7 +3010,6 @@ static bool here_document(
   ts_free(body.units);
   bool accepted_eof =
     input->end == parser->plan->source_end || parser->backquote_end != 0;
-  // Keep unstarted-body gaps out of outer bodies.
   if (!found && !accepted_eof)
     report(
       parser,
