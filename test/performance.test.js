@@ -7,7 +7,10 @@ import { root, treeSitterExecutable } from "../scripts/tree-sitter.js";
 import { workloads } from "./support/workloads.js";
 
 const measurePeakRss = ["darwin", "linux"].includes(process.platform);
-const directory = join(root, "build/performance");
+const directory = join(
+  root,
+  "node_modules/.cache/tree-sitter-diagnostic-sh/performance",
+);
 const cli = treeSitterExecutable();
 const library = join(
   directory,

@@ -137,9 +137,11 @@ function checkParser(grammar, generatedRoot) {
   for (const [name, value] of Object.entries(metrics)) {
     console.log(`${name.padEnd(28)} ${String(value).padStart(12)}`);
   }
-  mkdirSync(join(root, "build"), { recursive: true });
+  mkdirSync(join(root, "node_modules/.cache", packageName), {
+    recursive: true,
+  });
   writeFileSync(
-    join(root, "build/metrics.json"),
+    join(root, "node_modules/.cache", packageName, "metrics.json"),
     `${JSON.stringify({ states: metrics.STATE_COUNT, parserBytes: metrics.parser_bytes }, null, 2)}\n`,
   );
   return metrics.LANGUAGE_VERSION;

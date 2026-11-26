@@ -22,8 +22,7 @@ npm install @konomanoasa/tree-sitter-diagnostic-sh
 ## Development
 
 ```sh
-npm install
-npm run build
+npm ci
 npm test
 ```
 

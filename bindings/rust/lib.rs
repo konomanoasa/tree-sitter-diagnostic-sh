@@ -6,5 +6,4 @@ unsafe extern "C" {
 
 pub const LANGUAGE: LanguageFn =
   unsafe { LanguageFn::from_raw(tree_sitter_diagnostic_sh) };
-
 pub const NODE_TYPES: &str = include_str!("../../src/node-types.json");
