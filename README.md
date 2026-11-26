@@ -3,6 +3,7 @@
 [![CI](https://github.com/konomanoasa/tree-sitter-diagnostic-sh/actions/workflows/ci.yaml/badge.svg)](https://github.com/konomanoasa/tree-sitter-diagnostic-sh/actions/workflows/ci.yaml)
 [![crates.io](https://img.shields.io/crates/v/konomanoasa-tree-sitter-diagnostic-sh)](https://crates.io/crates/konomanoasa-tree-sitter-diagnostic-sh)
 [![npm](https://img.shields.io/npm/v/@konomanoasa/tree-sitter-diagnostic-sh)](https://www.npmjs.com/package/@konomanoasa/tree-sitter-diagnostic-sh)
+[![PyPI](https://img.shields.io/pypi/v/konomanoasa-tree-sitter-diagnostic-sh)](https://pypi.org/project/konomanoasa-tree-sitter-diagnostic-sh/)
 
 [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) grammar for
 diagnostics of the POSIX.1-2024 Shell Command Language.
