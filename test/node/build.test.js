@@ -3,16 +3,14 @@ import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-  npmArchive,
-  packageName,
-  root,
-  run,
-  runNpm,
-} from "../support/build.js";
+import { npmArchive, root, run, runNpm } from "../support/build.js";
 
 test("npm archives build installable Node.js bindings with their public API", () => {
-  const directory = mkdtempSync(join(tmpdir(), `${packageName}-node-`));
+  const temporaryRoot =
+    process.platform === "win32"
+      ? process.env.RUNNER_TEMP || tmpdir()
+      : tmpdir();
+  const directory = mkdtempSync(join(temporaryRoot, "node-"));
   try {
     const archive = npmArchive(directory);
     writeFileSync(
