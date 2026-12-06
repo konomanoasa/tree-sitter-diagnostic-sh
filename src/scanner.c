@@ -46,7 +46,7 @@ struct Owner {
   size_t first, limit;
   bool retained;
 };
-// Defer extensions so rejected probes leave no changes.
+// Rejected probes must leave no extensions.
 struct Extension {
   size_t position, resume;
 };
@@ -537,7 +537,6 @@ static bool arithmetic_build_graph(struct ArithmeticGraph *graph) {
       if (!arithmetic_step(graph, origin, graph->pending[i])) return false;
       if (graph->valid) return true;
     }
-    // Avoid rescanning the full source for each origin.
     for (size_t i = 0; i < graph->pending_count; i++)
       graph->visited[graph->pending[i].position] = 0;
     for (size_t i = 0; i < graph->endpoint_count; i++) {
@@ -848,7 +847,7 @@ arithmetic_project_graph(const struct ArithmeticGraph *graph) {
   projection.visited = ts_calloc(graph->vertex_count * state_count, 1);
   if (!projection.visited || !arithmetic_project_enqueue(&projection, 0))
     goto finish;
-  // Ignoring the return stack gives a regular superset of the full grammar.
+  // Without the return stack, this projection accepts a superset.
   for (size_t i = 0; i < projection.count; i++) {
     size_t vertex = projection.pending[i] / state_count;
     size_t state = projection.pending[i] % state_count;
@@ -2179,7 +2178,7 @@ backquote(struct Parser *parser, struct Text *text, bool double_quoted) {
   unnest(parser);
 }
 
-// Caching rejected `$((` probes prevents exponential fallback.
+// Cache rejected `$((` probes to avoid exponential fallback.
 static bool rejected_arithmetic(const struct Input *input, size_t at) {
   const uint8_t *bits = input->rejected->bits;
   return bits && (bits[at / 8] >> (at % 8)) & 1;
@@ -2258,7 +2257,7 @@ arithmetic_valid(struct Plan *plan, const struct Text *content, bool open) {
       arithmetic_characters = false;
   }
   size_t length = content->count;
-  // An EOF continuation acts as an expansion hole.
+  // Model EOF continuation as an expansion hole.
   if (open) values[length++] = -1;
   enum ArithmeticValidation validation = has_quote
     ? arithmetic_characters ? ARITHMETIC_VALIDATION_VALID
@@ -2515,7 +2514,7 @@ enum DelimiterQuote {
 };
 enum DelimiterGroupKind {
   DELIMITER_PARAMETER,
-  DELIMITER_DOUBLE_QUOTE,
+  DELIMITER_PARAMETER_DOUBLE_QUOTE,
   DELIMITER_COMMAND,
   DELIMITER_ARITHMETIC,
   DELIMITER_PARENTHESIS,
@@ -2526,7 +2525,7 @@ struct DelimiterGroup {
   enum DelimiterQuote parent;
   int32_t closing;
   bool keeps_backslash;
-  size_t quotes;
+  size_t quotes, substitution_depth;
 };
 struct DelimiterReader {
   struct Parser *parser;
@@ -2557,6 +2556,11 @@ static bool delimiter_nest(const struct DelimiterReader *reader) {
   return false;
 }
 
+static bool delimiter_parameter_group(enum DelimiterGroupKind kind) {
+  return kind == DELIMITER_PARAMETER ||
+    kind == DELIMITER_PARAMETER_DOUBLE_QUOTE;
+}
+
 static bool delimiter_push(
   struct DelimiterReader *reader,
   enum DelimiterGroupKind kind,
@@ -2575,17 +2579,26 @@ static bool delimiter_push(
   }
   reader->groups = grown;
   const struct DelimiterGroup *parent = delimiter_top(reader);
-  bool keeps = kind == DELIMITER_COMMAND ||
-    kind == DELIMITER_BACKQUOTE ||
+  bool substitution = kind == DELIMITER_COMMAND || kind == DELIMITER_BACKQUOTE;
+  bool keeps = substitution ||
+    kind == DELIMITER_ARITHMETIC ||
     (kind == DELIMITER_PARAMETER &&
       (reader->quote != DELIMITER_UNQUOTED ||
         (parent && parent->keeps_backslash)));
+  size_t depth = substitution ? reader->count + 1 : 0;
+  if (parent && delimiter_parameter_group(kind)) {
+    // A nested parameter in an explicitly quoted operand must close first.
+    bool quoted_operand = reader->quote == DELIMITER_DOUBLE_QUOTED &&
+      delimiter_parameter_group(parent->kind);
+    if (!quoted_operand) depth = parent->substitution_depth;
+  }
   reader->groups[reader->count++] = (struct DelimiterGroup){
     kind,
     reader->quote,
     closing,
     keeps,
-    reader->quotes
+    reader->quotes,
+    depth
   };
   return true;
 }
@@ -2596,21 +2609,14 @@ static void delimiter_pop(struct DelimiterReader *reader) {
   reader->quotes = group->quotes;
 }
 
-static size_t delimiter_outer(
-  const struct DelimiterReader *reader,
-  enum DelimiterGroupKind skipped
-) {
-  size_t depth = reader->count;
-  while (depth && reader->groups[depth - 1].kind == skipped) depth--;
-  return depth;
-}
-
 static bool
 delimiter_close(struct DelimiterReader *reader, enum DelimiterGroupKind kind) {
-  size_t depth = delimiter_outer(reader, DELIMITER_PARAMETER);
+  const struct DelimiterGroup *top = delimiter_top(reader);
+  size_t depth = top ? top->substitution_depth : 0;
   if (!depth || reader->groups[depth - 1].kind != kind) return false;
   delimiter_copy(reader);
-  while (reader->count >= depth) delimiter_pop(reader);
+  reader->count = depth;
+  delimiter_pop(reader);
   return true;
 }
 
@@ -2658,8 +2664,11 @@ static void
 delimiter_parameter_operator(struct DelimiterReader *reader, struct Unit unit) {
   struct Input *input = &reader->parser->input;
   if (unit.value == '#' || unit.value == '%') {
-    if (reader->quote == DELIMITER_PARAMETER_QUOTED)
-      delimiter_top(reader)->keeps_backslash = false;
+    if (reader->quote == DELIMITER_PARAMETER_QUOTED) {
+      struct DelimiterGroup *group = delimiter_top(reader);
+      group->keeps_backslash = false;
+      group->substitution_depth = 0;
+    }
     reader->quote = DELIMITER_UNQUOTED;
   } else if (unit.value == ':') {
     delimiter_encode(reader, unit);
@@ -2736,22 +2745,23 @@ static void delimiter_dollar(struct DelimiterReader *reader) {
   delimiter_encode(reader, dollar);
   if (c == '$') delimiter_copy(reader);
   if (c != '{' && c != '(') return;
-  enum DelimiterQuote parent = reader->quote;
-  if (!delimiter_push(
-        reader,
-        c == '{' ? DELIMITER_PARAMETER : DELIMITER_COMMAND,
-        c == '{' ? '}' : ')'
-      ))
-    return;
   delimiter_copy(reader);
-  reader->quote = c == '{' && parent != DELIMITER_UNQUOTED
-    ? DELIMITER_PARAMETER_QUOTED
-    : DELIMITER_UNQUOTED;
-  if (c == '{') delimiter_parameter_prefix(reader);
-  else if (peek(input) == '(') {
-    delimiter_top(reader)->kind = DELIMITER_ARITHMETIC;
-    delimiter_copy(reader);
-    reader->quote = DELIMITER_ARITHMETIC_QUOTED;
+  if (c == '{') {
+    if (!delimiter_push(reader, DELIMITER_PARAMETER, '}')) return;
+    if (reader->quote != DELIMITER_UNQUOTED)
+      reader->quote = DELIMITER_PARAMETER_QUOTED;
+    delimiter_parameter_prefix(reader);
+  } else {
+    bool arithmetic = peek(input) == '(';
+    if (!delimiter_push(
+          reader,
+          arithmetic ? DELIMITER_ARITHMETIC : DELIMITER_COMMAND,
+          ')'
+        ))
+      return;
+    if (arithmetic) delimiter_copy(reader);
+    reader->quote =
+      arithmetic ? DELIMITER_ARITHMETIC_QUOTED : DELIMITER_UNQUOTED;
   }
 }
 
@@ -2759,13 +2769,15 @@ static void delimiter_double_quote(struct DelimiterReader *reader) {
   pop(&reader->parser->input);
   switch (reader->quote) {
     case DELIMITER_PARAMETER_QUOTED:
-      if (delimiter_push(reader, DELIMITER_DOUBLE_QUOTE, '"'))
+      reader->document.quoted = true;
+      if (delimiter_push(reader, DELIMITER_PARAMETER_DOUBLE_QUOTE, '"'))
         reader->quote = DELIMITER_DOUBLE_QUOTED;
       break;
     case DELIMITER_DOUBLE_QUOTED:
       reader->document.quoted = true;
       if (
-        reader->count && delimiter_top(reader)->kind == DELIMITER_DOUBLE_QUOTE
+        reader->count &&
+        delimiter_top(reader)->kind == DELIMITER_PARAMETER_DOUBLE_QUOTE
       )
         delimiter_pop(reader);
       else {
@@ -2778,11 +2790,6 @@ static void delimiter_double_quote(struct DelimiterReader *reader) {
       reader->quote = DELIMITER_DOUBLE_QUOTED;
       reader->quotes++;
   }
-}
-
-static bool delimiter_in_parameter(const struct DelimiterReader *reader) {
-  size_t depth = delimiter_outer(reader, DELIMITER_DOUBLE_QUOTE);
-  return depth && reader->groups[depth - 1].kind == DELIMITER_PARAMETER;
 }
 
 static void delimiter_backslash(struct DelimiterReader *reader) {
@@ -2799,7 +2806,8 @@ static void delimiter_backslash(struct DelimiterReader *reader) {
     next == '"' ||
     (next == '}' &&
       reader->quote != DELIMITER_ARITHMETIC_QUOTED &&
-      delimiter_in_parameter(reader));
+      group &&
+      delimiter_parameter_group(group->kind));
   bool keep =
     reader->quote != DELIMITER_UNQUOTED || (group && group->keeps_backslash);
   if (keep && !escaped) delimiter_encode(reader, slash);
@@ -3214,7 +3222,7 @@ static bool command_boundary(struct Parser *parser) {
   return list_boundary(look(parser)->kind) || stop_or_end(parser, 0);
 }
 
-// Decode faults precede word faults and are sorted by start.
+// Decode faults form a prefix sorted by start.
 static size_t uncertain_position(
   const struct Plan *plan,
   size_t uncertain,
@@ -3804,15 +3812,10 @@ static void and_or(struct Parser *parser) {
 static void command_separation(struct Parser *parser) {
   const struct Token *token = look(parser);
   if (command_boundary(parser) || parser->resumed) return;
-  if (compound_start(token) || (token->kind == WORD && !stop(token)))
-    issue(
-      parser,
-      SEPARATOR_GAP,
-      token->start,
-      token->start,
-      (struct Recovery){token->start, true}
-    );
-  else unexpected(parser);
+  if (compound_start(token) || (token->kind == WORD && !stop(token))) {
+    size_t at = token->start;
+    issue(parser, SEPARATOR_GAP, at, at, (struct Recovery){at, true});
+  } else unexpected(parser);
 }
 
 static bool commands(
@@ -3821,7 +3824,7 @@ static bool commands(
   uint32_t stops,
   bool required
 ) {
-  uint32_t parent = parser->stops;
+  uint32_t parent_stops = parser->stops;
   parser->stops |= stops;
   bool any = false;
   size_t owner = 0;
@@ -3851,7 +3854,7 @@ static bool commands(
     size_t at = look(parser)->start;
     issue(parser, COMMAND_GAP, at, at, resume_at(parser));
   }
-  parser->stops = parent;
+  parser->stops = parent_stops;
   return any;
 }
 

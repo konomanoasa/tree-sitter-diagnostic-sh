@@ -15,6 +15,99 @@
     "expected": []
   },
   {
+    "name": "a backquote closing across a quoted parameter operand keeps the here-document body literal",
+    "source": ": <<`\"${v:-\"`\n$(\n`${v:-`\n: >",
+    "expected": [
+      {
+        "owner": {
+          "kind": "io_redirect",
+          "start": 27
+        },
+        "range": [
+          28,
+          28
+        ],
+        "fault": {
+          "kind": "redirection_target_gap",
+          "range": [
+            28,
+            28
+          ]
+        },
+        "boundary": {
+          "kind": "recovery_eof",
+          "range": [
+            28,
+            28
+          ]
+        },
+        "fragments": []
+      }
+    ]
+  },
+  {
+    "name": "a nested parameter in an explicitly quoted operand shields the delimiter backquote through EOF",
+    "source": ": <<`${v:-\"${v:-`\n",
+    "expected": [
+      {
+        "owner": {
+          "kind": "word",
+          "start": 4
+        },
+        "range": [
+          18,
+          18
+        ],
+        "fault": {
+          "kind": "here_document_delimiter_ending_gap",
+          "range": [
+            18,
+            18
+          ]
+        },
+        "boundary": {
+          "kind": "recovery_eof",
+          "range": [
+            18,
+            18
+          ]
+        },
+        "fragments": []
+      }
+    ]
+  },
+  {
+    "name": "an unclosed quoted removal pattern shields the delimiter command substitution through EOF",
+    "source": ": <<$(\"${v%a)\n",
+    "expected": [
+      {
+        "owner": {
+          "kind": "word",
+          "start": 4
+        },
+        "range": [
+          14,
+          14
+        ],
+        "fault": {
+          "kind": "here_document_delimiter_ending_gap",
+          "range": [
+            14,
+            14
+          ]
+        },
+        "boundary": {
+          "kind": "recovery_eof",
+          "range": [
+            14,
+            14
+          ]
+        },
+        "fragments": []
+      }
+    ]
+  },
+  {
     "name": "quoted here-document body is opaque",
     "source": "cat <<'EOF'\nfi; done | )\nEOF\necho ok\n",
     "expected": []
@@ -954,8 +1047,13 @@
     "expected": []
   },
   {
-    "name": "normal redirections: redirected closed commands preserve their real reserved closers",
+    "name": "redirected subshells can end a condition before then and a group before the closing brace",
     "source": "if (:) >out then :; fi\n{ (:) >out }\n",
+    "expected": []
+  },
+  {
+    "name": "a redirected function body and subshell can precede do and done",
+    "source": "while f() { :; } >do 2>err do (:) >out done\n",
     "expected": []
   },
   {
@@ -6115,6 +6213,104 @@
           "range": [
             14,
             14
+          ]
+        },
+        "fragments": []
+      }
+    ]
+  },
+  {
+    "name": "a redirected compound before fi preserves the following redirection fault",
+    "source": "if :; then (:) >x fi; cat >",
+    "expected": [
+      {
+        "owner": {
+          "kind": "io_redirect",
+          "start": 26
+        },
+        "range": [
+          27,
+          27
+        ],
+        "fault": {
+          "kind": "redirection_target_gap",
+          "range": [
+            27,
+            27
+          ]
+        },
+        "boundary": {
+          "kind": "recovery_eof",
+          "range": [
+            27,
+            27
+          ]
+        },
+        "fragments": []
+      }
+    ]
+  },
+  {
+    "name": "a redirected compound can end the final case item directly before esac",
+    "source": "case x in a) (:) >x esac",
+    "expected": []
+  },
+  {
+    "name": "a redirected compound before an enclosing then reports the unclosed subshell",
+    "source": "if ( (:) >x then :; fi",
+    "expected": [
+      {
+        "owner": {
+          "kind": "subshell",
+          "start": 3
+        },
+        "range": [
+          12,
+          12
+        ],
+        "fault": {
+          "kind": "parenthesis_gap",
+          "range": [
+            12,
+            12
+          ]
+        },
+        "boundary": {
+          "kind": "recovery_resume",
+          "range": [
+            12,
+            12
+          ]
+        },
+        "fragments": []
+      }
+    ]
+  },
+  {
+    "name": "a command after a redirected subshell requires a separator",
+    "source": "(:) >out next",
+    "expected": [
+      {
+        "owner": {
+          "kind": "list",
+          "start": 0
+        },
+        "range": [
+          9,
+          9
+        ],
+        "fault": {
+          "kind": "separator_gap",
+          "range": [
+            9,
+            9
+          ]
+        },
+        "boundary": {
+          "kind": "recovery_resume",
+          "range": [
+            9,
+            9
           ]
         },
         "fragments": []
