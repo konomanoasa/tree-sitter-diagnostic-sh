@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -10,18 +10,16 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createTreeSitter, packageName, root } from "../scripts/tree-sitter.js";
 import {
-  copyFiles,
-  createTreeSitter,
-  packageName,
-  root,
-} from "../scripts/tree-sitter.js";
-
-const referencePlatform = !process.env.CI || process.platform === "darwin";
+  assertArchiveGrammars,
+  checkGenerated,
+  configuration,
+  referencePlatform,
+  unpackNpmArchive,
+} from "./support/build.js";
 
 const commandTimeoutMs = 60_000;
-const distributionTimeoutMs = 120_000;
-const commandOutputLimitBytes = 64 * 1024 * 1024;
 
 function temporaryDirectory(suffix) {
   const cache = join(root, "node_modules", ".cache");
@@ -29,129 +27,68 @@ function temporaryDirectory(suffix) {
   return mkdtempSync(join(cache, `${packageName}-${suffix}-`));
 }
 
-test("generated checks reject stale and missing token headers without rewriting them", {
+test("npm metadata matches the grammar and license", {
   skip: !referencePlatform,
 }, () => {
-  const directory = temporaryDirectory("generated-check");
-  try {
-    copyFiles(
-      ["grammar.js", "package.json", "scripts", "src", "tree-sitter.json"],
-      directory,
-    );
-    function check() {
-      const result = spawnSync(
-        process.execPath,
-        ["scripts/check-generated.js"],
-        {
-          cwd: directory,
-          encoding: "utf8",
-          timeout: commandTimeoutMs,
-          killSignal: "SIGKILL",
-        },
-      );
-      assert.ifError(result.error);
-      return result;
-    }
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const lock = JSON.parse(
+    readFileSync(join(root, "package-lock.json"), "utf8"),
+  );
+  const { metadata } = configuration;
+  assert.equal(pkg.name, "@konomanoasa/tree-sitter-diagnostic-sh");
+  for (const key of ["version", "description", "license"])
+    assert.equal(pkg[key], metadata[key], key);
+  assert.equal(pkg.repository, `git+${metadata.links.repository}.git`);
+  assert.equal(lock.packages[""].name, pkg.name);
+  assert.equal(lock.packages[""].version, pkg.version);
+  assert.ok(
+    readFileSync(join(root, "LICENSE"), "utf8").startsWith(
+      `${pkg.license} License`,
+    ),
+  );
+  assert.equal(configuration.bindings.python, true);
+  assert.equal(configuration.bindings.rust, true);
+});
 
-    const clean = check();
-    assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+test("generation reports stale and missing files without rewriting them", {
+  skip: !referencePlatform,
+}, () => {
+  const cache = join(root, "node_modules", ".cache");
+  mkdirSync(cache, { recursive: true });
+  const directory = mkdtempSync(join(cache, "generated-check-"));
+  try {
+    const paths = new Set(["package.json", "scripts", "tree-sitter.json"]);
+    for (const { path, "external-files": files } of configuration.grammars) {
+      paths.add(join(path, "grammar.js"));
+      paths.add(join(path, "src"));
+      for (const file of files ?? []) paths.add(file);
+    }
+    for (const path of paths)
+      cpSync(join(root, path), join(directory, path), { recursive: true });
+
+    checkGenerated(directory, 0);
     const header = join(directory, "src", "tokens.h");
     const changed = `${readFileSync(header, "utf8")}\n`;
     writeFileSync(header, changed);
-    const stale = check();
-    assert.equal(stale.status, 1, stale.stdout + stale.stderr);
-    assert.ok(stale.stderr.includes(join("src", "tokens.h")), stale.stderr);
+    const stale = checkGenerated(directory, 1);
+    assert.ok(stale.includes(join("src", "tokens.h")), stale);
     assert.equal(readFileSync(header, "utf8"), changed);
 
     rmSync(header);
-    const missing = check();
-    assert.equal(missing.status, 1, missing.stdout + missing.stderr);
-    assert.ok(missing.stderr.includes(join("src", "tokens.h")), missing.stderr);
+    const missing = checkGenerated(directory, 1);
+    assert.ok(missing.includes(join("src", "tokens.h")), missing);
     assert.equal(existsSync(header), false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test("npm metadata matches the grammar and license", {
-  skip: !referencePlatform,
-}, () => {
-  const { metadata, bindings } = JSON.parse(
-    readFileSync(join(root, "tree-sitter.json"), "utf8"),
-  );
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  for (const key of ["version", "license", "description"])
-    assert.equal(pkg[key], metadata[key]);
-  assert.equal(pkg.repository, `git+${metadata.links.repository}.git`);
-  assert.ok(
-    readFileSync(join(root, "LICENSE"), "utf8").startsWith(
-      `${pkg.license} License`,
-    ),
-  );
-  assert.equal(bindings.python, true);
-  assert.equal(bindings.rust, true);
-});
-
-function run(command, arguments_, cwd) {
-  const result = spawnSync(command, arguments_, {
-    cwd,
-    encoding: "utf8",
-    timeout: distributionTimeoutMs,
-    maxBuffer: commandOutputLimitBytes,
-    killSignal: "SIGKILL",
-  });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  return result.stdout;
-}
-
 test("npm archives regenerate and build a parser that reports a missing fi", () => {
   const directory = temporaryDirectory("distribution");
   const runner = createTreeSitter();
   try {
-    const npm = process.env.npm_execpath;
-    assert.ok(npm, "Run distribution checks through npm test.");
-    const [archive] = Object.values(
-      JSON.parse(
-        run(
-          process.execPath,
-          [
-            npm,
-            "pack",
-            "--json",
-            "--ignore-scripts",
-            "--pack-destination",
-            directory,
-          ],
-          root,
-        ),
-      ),
-    );
-    run("tar", ["-xf", archive.filename], directory);
-    const source = join(directory, "package");
-    const generated = join(directory, "generated");
-    const generation = runner.run(
-      [
-        "generate",
-        join(source, "grammar.js"),
-        "--abi",
-        "latest",
-        "--output",
-        generated,
-      ],
-      { cwd: source, timeout: commandTimeoutMs },
-    );
-    assert.ifError(generation.error);
-    assert.equal(generation.status, 0, generation.stdout + generation.stderr);
-    if (referencePlatform)
-      for (const file of ["grammar.json", "node-types.json", "parser.c"]) {
-        assert.deepEqual(
-          readFileSync(join(generated, file)),
-          readFileSync(join(source, "src", file)),
-          file,
-        );
-      }
-
+    const source = unpackNpmArchive(directory);
+    assertArchiveGrammars(source, directory);
     const library = join(
       directory,
       `diagnostic_sh.${process.platform === "win32" ? "dll" : "so"}`,

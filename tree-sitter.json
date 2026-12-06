@@ -6,7 +6,10 @@
       "title": "Diagnostic POSIX sh",
       "scope": "source.diagnostic-sh",
       "path": ".",
-      "external-files": ["src/tokens.h", "src/tokens.json"]
+      "external-files": [
+        "src/tokens.h",
+        "src/tokens.json"
+      ]
     }
   ],
   "metadata": {
