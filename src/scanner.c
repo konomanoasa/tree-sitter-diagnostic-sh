@@ -46,7 +46,6 @@ struct Owner {
   size_t first, limit;
   bool retained;
 };
-// Rejected probes must leave no extensions.
 struct Extension {
   size_t position, resume;
 };
@@ -847,7 +846,6 @@ arithmetic_project_graph(const struct ArithmeticGraph *graph) {
   projection.visited = ts_calloc(graph->vertex_count * state_count, 1);
   if (!projection.visited || !arithmetic_project_enqueue(&projection, 0))
     goto finish;
-  // Without the return stack, this projection accepts a superset.
   for (size_t i = 0; i < projection.count; i++) {
     size_t vertex = projection.pending[i] / state_count;
     size_t state = projection.pending[i] % state_count;
@@ -2178,7 +2176,6 @@ backquote(struct Parser *parser, struct Text *text, bool double_quoted) {
   unnest(parser);
 }
 
-// Cache rejected `$((` probes to avoid exponential fallback.
 static bool rejected_arithmetic(const struct Input *input, size_t at) {
   const uint8_t *bits = input->rejected->bits;
   return bits && (bits[at / 8] >> (at % 8)) & 1;
@@ -2257,7 +2254,6 @@ arithmetic_valid(struct Plan *plan, const struct Text *content, bool open) {
       arithmetic_characters = false;
   }
   size_t length = content->count;
-  // Model EOF continuation as an expansion hole.
   if (open) values[length++] = -1;
   enum ArithmeticValidation validation = has_quote
     ? arithmetic_characters ? ARITHMETIC_VALIDATION_VALID
@@ -2455,7 +2451,7 @@ static struct Token lex(struct Parser *parser) {
   struct Token token = {.start = offset(input)};
   int32_t c = peek(input);
   if (c < 0) {
-    // Consume trailing continuations before reading here-document text.
+    // Keep trailing continuations out of here-document bodies.
     pop(input);
     token.kind = END;
     token.end = token.start;
@@ -2587,7 +2583,6 @@ static bool delimiter_push(
         (parent && parent->keeps_backslash)));
   size_t depth = substitution ? reader->count + 1 : 0;
   if (parent && delimiter_parameter_group(kind)) {
-    // A nested parameter in an explicitly quoted operand must close first.
     bool quoted_operand = reader->quote == DELIMITER_DOUBLE_QUOTED &&
       delimiter_parameter_group(parent->kind);
     if (!quoted_operand) depth = parent->substitution_depth;
@@ -3222,7 +3217,6 @@ static bool command_boundary(struct Parser *parser) {
   return list_boundary(look(parser)->kind) || stop_or_end(parser, 0);
 }
 
-// Decode faults form a prefix sorted by start.
 static size_t uncertain_position(
   const struct Plan *plan,
   size_t uncertain,
@@ -4382,7 +4376,6 @@ static bool publish(struct Scanner *scanner, struct Plan *plan, size_t end) {
       append_unowned(plan, children, &length, depths);
     if (success) {
       arrange_children(plan, children, length);
-      // Unowned regions may extend past their starting child.
       success = end_prefixes(plan, children, frames, end) &&
         emit_owner(scanner, plan, children, frames, end);
     }
